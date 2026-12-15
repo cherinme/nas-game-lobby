@@ -115,6 +115,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('/packages/shared/') || id.includes('/apps/web/src/lib/')) {
+            return 'core-shared';
+          }
           for (const [fileStem, gameId] of Object.entries(GAME_FILE_TO_ID)) {
             if (id.includes(`/games/`) && id.includes(`/${fileStem}.`)) {
               return `game-${gameId}`;

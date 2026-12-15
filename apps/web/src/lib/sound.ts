@@ -1,15 +1,14 @@
 // Pure Web Audio API synth sounds (zero external MP3/WAV assets, works 100% offline)
-let audioCtx: AudioContext | null = null;
+// Shares the AudioContext with bgm.ts to respect mobile Safari audio limits.
+import { bgm } from './bgm';
 
 function getCtx(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return null;
-  if (!audioCtx) audioCtx = new Ctx();
-  if (audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => undefined);
+  const ctx = bgm.getAudioContext();
+  if (!ctx) return null;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => undefined);
   }
-  return audioCtx;
+  return ctx;
 }
 
 export type SoundEffect = 'tap' | 'move' | 'pop' | 'win' | 'lose' | 'alert' | 'shoot' | 'bounce';

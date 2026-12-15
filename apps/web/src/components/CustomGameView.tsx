@@ -1,10 +1,17 @@
 import React, { useEffect, useRef } from 'react';
 import type { CustomGameManifest, PlayerProfile } from '@nas-lobby/shared';
 import { ArrowLeft, Trophy } from 'lucide-react';
+import { AudioControls } from './AudioControls';
 
 interface CustomGameViewProps {
   game: CustomGameManifest;
   me: PlayerProfile;
+  bgmEnabled: boolean;
+  bgmVolume: number;
+  soundEnabled: boolean;
+  onToggleBgm: () => void;
+  onChangeBgmVolume: (vol: number) => void;
+  onToggleSound: () => void;
   onBack: () => void;
   onSubmitScore: (score: number) => Promise<{ synced: boolean }>;
   onOpenLeaderboard: () => void;
@@ -13,6 +20,12 @@ interface CustomGameViewProps {
 export const CustomGameView: React.FC<CustomGameViewProps> = ({
   game,
   me,
+  bgmEnabled,
+  bgmVolume,
+  soundEnabled,
+  onToggleBgm,
+  onChangeBgmVolume,
+  onToggleSound,
   onBack,
   onSubmitScore,
   onOpenLeaderboard,
@@ -41,9 +54,20 @@ export const CustomGameView: React.FC<CustomGameViewProps> = ({
         <div className="text-sm font-bold text-white">
           {game.icon} {game.name}
         </div>
-        <button onClick={onOpenLeaderboard} className="p-2 rounded-xl bg-slate-800 text-amber-300">
-          <Trophy className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <AudioControls
+            trackId="custom"
+            bgmEnabled={bgmEnabled}
+            bgmVolume={bgmVolume}
+            soundEnabled={soundEnabled}
+            onToggleBgm={onToggleBgm}
+            onChangeBgmVolume={onChangeBgmVolume}
+            onToggleSound={onToggleSound}
+          />
+          <button onClick={onOpenLeaderboard} className="p-2 rounded-xl bg-slate-800 text-amber-300">
+            <Trophy className="w-4 h-4" />
+          </button>
+        </div>
       </header>
       <iframe
         ref={iframeRef}

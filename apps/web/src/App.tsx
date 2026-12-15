@@ -17,14 +17,14 @@ import {
   RefreshCw,
   Shield,
   Trophy,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { registerSW } from 'virtual:pwa-register';
 import { api, localStore } from './lib/api';
+import { bgm, getBgmTrackTitle, type BgmTrackId } from './lib/bgm';
 import { connectLobbySocket, emitAck, getLobbySocket } from './lib/socket';
 import { flushOfflineScoreQueue, submitOrQueueSoloScore } from './lib/offlineDb';
 import { inspectGameCaches, type GameCacheStatus } from './lib/pwaCache';
+import { AudioControls } from './components/AudioControls';
 import { PasscodeGate } from './components/PasscodeGate';
 import { ProfileModal } from './components/ProfileModal';
 import { LobbyView } from './components/LobbyView';
@@ -56,6 +56,8 @@ export default function App() {
 
   const [navTab, setNavTab] = useState<NavTab>('lobby');
   const [leaderboardGameId, setLeaderboardGameId] = useState<string | undefined>(undefined);
+  const [bgmEnabled, setBgmEnabled] = useState(() => bgm.isEnabled());
+  const [bgmVolume, setBgmVolume] = useState(() => bgm.getVolume());
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('ngl_sound') !== '0');
 
   const [onlineCount, setOnlineCount] = useState(0);
@@ -267,6 +269,33 @@ export default function App() {
     };
   }, [unlocked, profile, online, showToast]);
 
+  const activeBgmTrack: BgmTrackId = activeRoom
+    ? activeRoom.gameId
+    : activeSoloGame
+      ? activeSoloGame
+      : activeCustomGame
+        ? 'custom'
+        : 'lobby';
+
+  useEffect(() => {
+    if (!unlocked) return;
+    bgm.setTrack(activeBgmTrack);
+  }, [unlocked, activeBgmTrack]);
+
+  const toggleBgm = useCallback(() => {
+    setBgmEnabled((prev) => {
+      const next = !prev;
+      bgm.setEnabled(next);
+      showToast(next ? `🎵 背景音乐已开启：${getBgmTrackTitle(activeBgmTrack)}` : '🔇 背景音乐已关闭');
+      return next;
+    });
+  }, [activeBgmTrack, showToast]);
+
+  const changeBgmVolume = useCallback((vol: number) => {
+    setBgmVolume(vol);
+    bgm.setVolume(vol);
+  }, []);
+
   const toggleSound = () => {
     setSoundEnabled((prev) => {
       const next = !prev;
@@ -364,8 +393,12 @@ export default function App() {
           room={activeRoom}
           me={profile}
           connected={socketConnected}
+          bgmEnabled={bgmEnabled}
+          bgmVolume={bgmVolume}
           soundEnabled={soundEnabled}
           chatMessages={chatMessages}
+          onToggleBgm={toggleBgm}
+          onChangeBgmVolume={changeBgmVolume}
           onToggleSound={toggleSound}
           onLeave={handleLeaveRoom}
           onToggleReady={() => {
@@ -425,9 +458,15 @@ export default function App() {
             {manifest.icon} {manifest.name}
           </div>
           <div className="flex items-center gap-1.5">
-            <button onClick={toggleSound} className="p-2 rounded-xl bg-slate-800 text-slate-200">
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
-            </button>
+            <AudioControls
+              trackId={activeSoloGame}
+              bgmEnabled={bgmEnabled}
+              bgmVolume={bgmVolume}
+              soundEnabled={soundEnabled}
+              onToggleBgm={toggleBgm}
+              onChangeBgmVolume={changeBgmVolume}
+              onToggleSound={toggleSound}
+            />
             <button
               onClick={() => {
                 setLeaderboardGameId(activeSoloGame);
@@ -478,6 +517,12 @@ export default function App() {
       <CustomGameView
         game={activeCustomGame}
         me={profile}
+        bgmEnabled={bgmEnabled}
+        bgmVolume={bgmVolume}
+        soundEnabled={soundEnabled}
+        onToggleBgm={toggleBgm}
+        onChangeBgmVolume={changeBgmVolume}
+        onToggleSound={toggleSound}
         onBack={() => setActiveCustomGame(null)}
         onSubmitScore={async (score) => {
           const res = await submitOrQueueSoloScore(activeCustomGame.id, score);
@@ -509,9 +554,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <button onClick={toggleSound} className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300">
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
-            </button>
+            <AudioControls
+              trackId="lobby"
+              bgmEnabled={bgmEnabled}
+              bgmVolume={bgmVolume}
+              soundEnabled={soundEnabled}
+              onToggleBgm={toggleBgm}
+              onChangeBgmVolume={changeBgmVolume}
+              onToggleSound={toggleSound}
+            />
             <button
               onClick={() => setShowProfileModal(true)}
               className="flex items-center gap-2 rounded-2xl bg-slate-900 border border-slate-800 pl-1.5 pr-3 py-1 active:scale-95"

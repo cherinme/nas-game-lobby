@@ -22,20 +22,23 @@ import {
   Trash2,
   Trophy,
   Users,
-  Volume2,
-  VolumeX,
   WifiOff,
   X,
 } from 'lucide-react';
 import { generateQrDataUrl } from '../lib/qrcode';
 import { MULTIPLAYER_GAMES } from '../games/registry';
+import { AudioControls } from './AudioControls';
 
 interface RoomViewProps {
   room: RoomSnapshot;
   me: PlayerProfile;
   connected: boolean;
+  bgmEnabled: boolean;
+  bgmVolume: number;
   soundEnabled: boolean;
   chatMessages: QuickChatMessage[];
+  onToggleBgm: () => void;
+  onChangeBgmVolume: (vol: number) => void;
   onToggleSound: () => void;
   onLeave: () => void;
   onToggleReady: () => void;
@@ -52,8 +55,12 @@ export const RoomView: React.FC<RoomViewProps> = ({
   room,
   me,
   connected,
+  bgmEnabled,
+  bgmVolume,
   soundEnabled,
   chatMessages,
+  onToggleBgm,
+  onChangeBgmVolume,
   onToggleSound,
   onLeave,
   onToggleReady,
@@ -155,13 +162,15 @@ export const RoomView: React.FC<RoomViewProps> = ({
           >
             <QrCode className="w-4 h-4" />
           </button>
-          <button
-            onClick={onToggleSound}
-            className="p-2 rounded-xl bg-slate-800 text-slate-200 active:scale-95"
-            title="音效开关"
-          >
-            {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
-          </button>
+          <AudioControls
+            trackId={room.gameId}
+            bgmEnabled={bgmEnabled}
+            bgmVolume={bgmVolume}
+            soundEnabled={soundEnabled}
+            onToggleBgm={onToggleBgm}
+            onChangeBgmVolume={onChangeBgmVolume}
+            onToggleSound={onToggleSound}
+          />
           <button
             onClick={() => {
               setShowChat(true);
