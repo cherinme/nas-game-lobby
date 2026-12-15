@@ -1,0 +1,120 @@
+name: Build Companion Android APK
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Standalone + Client Android APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies & build mobile server + web PWA
+        run: |
+          npm install --no-audit --no-fund
+          npm run build:mobile-server
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Ensure Android NDK and CMake installed
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.3.11579264"
+          fi
+
+      - name: Cache nodejs-mobile Android runtime
+        id: cache-libnode
+        uses: actions/cache@v4
+        with:
+          path: apps/android/app/libnode
+          key: nodejs-mobile-v18.20.4-android-v1
+
+      - name: Download nodejs-mobile Android libnode (arm64-v8a + armeabi-v7a)
+        if: steps.cache-libnode.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p apps/android/app/libnode
+          curl -fsSL -o /tmp/nodejs-mobile-android.zip \
+            https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip
+          unzip -q /tmp/nodejs-mobile-android.zip "bin/arm64-v8a/*" "bin/armeabi-v7a/*" "include/*" -d apps/android/app/libnode
+          rm -f /tmp/nodejs-mobile-android.zip
+
+      - name: Bundle server + web assets & launcher icons into Android project
+        run: |
+          mkdir -p apps/android/app/src/main/assets/nodejs-project/web-dist
+          cp apps/server/dist-mobile/server-bundle.cjs apps/android/app/src/main/assets/nodejs-project/server-bundle.cjs
+          cp -r apps/web/dist/* apps/android/app/src/main/assets/nodejs-project/web-dist/
+          mkdir -p apps/android/app/src/main/res/mipmap-xxxhdpi
+          cp apps/web/public/icon-512.png apps/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp apps/web/public/icon-512.png apps/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+
+      - name: Generate Android release signing keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore /tmp/nas-lobby-release.jks \
+            -storepass nasgamelobby \
+            -keypass nasgamelobby \
+            -alias nasgamelobby \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=NAS Game Lobby, OU=App, O=NASGameLobby, L=Local, ST=Local, C=CN"
+
+      - name: Build Signed Release APK
+        working-directory: apps/android
+        env:
+          ANDROID_KEYSTORE_PATH: /tmp/nas-lobby-release.jks
+          ANDROID_KEYSTORE_PASSWORD: nasgamelobby
+          ANDROID_KEY_ALIAS: nasgamelobby
+          ANDROID_KEY_PASSWORD: nasgamelobby
+        run: |
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../../nas-game-lobby-android.apk
+          ls -lh ../../nas-game-lobby-android.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nas-game-lobby-android-apk
+          path: nas-game-lobby-android.apk
+          retention-days: 90
+
+      - name: Publish APK to GitHub Release (android-latest)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="android-latest"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          NOTES="NAS 游戏大厅配套 Android APK（支持脱离 NAS 独立作为局域网/热点游戏服务端，或作为客户端连接 NAS/朋友手机，与网页版/iPhone Safari 100% 互通，内置全部 18 款小游戏）。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" nas-game-lobby-android.apk --clobber
+          else
+            gh release create "$TAG" nas-game-lobby-android.apk \
+              --title "NAS 游戏大厅 Android 配套 APK ($TAG)" \
+              --notes "$NOTES"
+          fi

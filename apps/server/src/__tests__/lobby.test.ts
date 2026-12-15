@@ -275,3 +275,45 @@ test('live Socket.IO passcode enforcement and 2-player room match flow', async (
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('standalone JSON storage driver persists players, scores, and word banks (Android mode)', async () => {
+  const prevDriver = process.env.STORAGE_DRIVER;
+  process.env.STORAGE_DRIVER = 'json';
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ngl-json-db-'));
+
+  try {
+    const h1 = await createLobbyServer({
+      port: 0,
+      dataDir: tmpDir,
+      accessPasscode: '',
+      runtimeMode: 'android',
+    });
+    assert.equal(h1.db.driver, 'json');
+
+    const { player, token } = h1.db.createOrUpdatePlayer({ nickname: '手机房主', avatar: 'panda' });
+    h1.db.submitSoloScore({ clientRecordId: 'm1', gameId: 'game-2048', player, score: 8192 });
+    h1.db.addWord({ bankType: 'draw', category: '手机端', primaryText: '热气球派对' });
+    await h1.close();
+
+    // Reopen and verify persistence
+    const h2 = await createLobbyServer({
+      port: 0,
+      dataDir: tmpDir,
+      accessPasscode: '',
+      runtimeMode: 'android',
+    });
+    try {
+      const loaded = h2.db.getPlayerByToken(token);
+      assert.equal(loaded?.nickname, '手机房主');
+      const lb = h2.db.getSoloLeaderboard({ gameId: 'game-2048', scope: 'all', direction: 'higher' });
+      assert.equal(lb[0]?.score, 8192);
+      assert.ok(h2.db.listWords('draw').some((w) => w.primaryText === '热气球派对'));
+    } finally {
+      await h2.close();
+    }
+  } finally {
+    if (prevDriver === undefined) delete process.env.STORAGE_DRIVER;
+    else process.env.STORAGE_DRIVER = prevDriver;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

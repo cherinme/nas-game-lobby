@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
 import type {
   MatchRecordEntry,
   PlayerProfile,
@@ -9,18 +9,61 @@ import type {
 } from '@nas-lobby/shared';
 import { DEFAULT_DRAW_WORDS, DEFAULT_UNDERCOVER_PAIRS } from './data/defaultWords.js';
 import { DEFAULT_QUIZ_QUESTIONS } from './data/defaultQuiz.js';
+import { JsonLobbyStore } from './jsonDb.js';
+
+interface SqliteStatementLike {
+  run(...params: unknown[]): { lastInsertRowid: number | bigint; changes: number | bigint };
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+}
+
+interface SqliteDatabaseLike {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatementLike;
+  close(): void;
+}
+
+function tryOpenNodeSqlite(dbPath: string): SqliteDatabaseLike | null {
+  if ((process.env.STORAGE_DRIVER || '').toLowerCase() === 'json') {
+    return null;
+  }
+  try {
+    const req =
+      typeof require === 'function'
+        ? require
+        : createRequire(typeof import.meta !== 'undefined' && import.meta.url ? import.meta.url : process.cwd() + '/');
+    const mod = req('node:sqlite') as { DatabaseSync?: new (p: string) => SqliteDatabaseLike };
+    if (typeof mod?.DatabaseSync === 'function') {
+      return new mod.DatabaseSync(dbPath);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export class LobbyDatabase {
-  private db: DatabaseSync;
+  private db: SqliteDatabaseLike | null;
+  private jsonFallback: JsonLobbyStore | null;
+  public readonly driver: 'sqlite' | 'json';
 
   constructor(dbPath: string) {
-    this.db = new DatabaseSync(dbPath);
-    this.initSchema();
-    this.seedDefaults();
+    const sqliteDb = tryOpenNodeSqlite(dbPath);
+    if (sqliteDb) {
+      this.db = sqliteDb;
+      this.jsonFallback = null;
+      this.driver = 'sqlite';
+      this.initSchema();
+      this.seedDefaults();
+    } else {
+      this.db = null;
+      this.jsonFallback = new JsonLobbyStore(dbPath);
+      this.driver = 'json';
+    }
   }
 
   private initSchema(): void {
-    this.db.exec(`
+    this.db!.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
 
@@ -81,10 +124,11 @@ export class LobbyDatabase {
   }
 
   private seedDefaults(): void {
+    const db = this.db!;
     const now = Date.now();
-    const drawCountRow = this.db.prepare(`SELECT COUNT(*) AS cnt FROM word_banks WHERE bank_type = 'draw'`).get() as { cnt: number };
+    const drawCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM word_banks WHERE bank_type = 'draw'`).get() as { cnt: number };
     if (drawCountRow.cnt === 0) {
-      const insertWord = this.db.prepare(
+      const insertWord = db.prepare(
         `INSERT INTO word_banks (bank_type, category, primary_text, secondary_text, created_at) VALUES (?, ?, ?, ?, ?)`
       );
       for (const item of DEFAULT_DRAW_WORDS) {
@@ -92,9 +136,9 @@ export class LobbyDatabase {
       }
     }
 
-    const undercoverCountRow = this.db.prepare(`SELECT COUNT(*) AS cnt FROM word_banks WHERE bank_type = 'undercover'`).get() as { cnt: number };
+    const undercoverCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM word_banks WHERE bank_type = 'undercover'`).get() as { cnt: number };
     if (undercoverCountRow.cnt === 0) {
-      const insertWord = this.db.prepare(
+      const insertWord = db.prepare(
         `INSERT INTO word_banks (bank_type, category, primary_text, secondary_text, created_at) VALUES (?, ?, ?, ?, ?)`
       );
       for (const pair of DEFAULT_UNDERCOVER_PAIRS) {
@@ -102,9 +146,9 @@ export class LobbyDatabase {
       }
     }
 
-    const quizCountRow = this.db.prepare(`SELECT COUNT(*) AS cnt FROM quiz_questions`).get() as { cnt: number };
+    const quizCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM quiz_questions`).get() as { cnt: number };
     if (quizCountRow.cnt === 0) {
-      const insertQuiz = this.db.prepare(
+      const insertQuiz = db.prepare(
         `INSERT INTO quiz_questions (category, question, options_json, answer_index, created_at) VALUES (?, ?, ?, ?, ?)`
       );
       for (const q of DEFAULT_QUIZ_QUESTIONS) {
@@ -122,6 +166,8 @@ export class LobbyDatabase {
     nickname: string;
     avatar: string;
   }): { player: PlayerProfile; token: string } {
+    if (this.jsonFallback) return this.jsonFallback.createOrUpdatePlayer(params);
+    const db = this.db!;
     const now = Date.now();
     const nickname = params.nickname.trim().slice(0, 16) || '玩家';
     const avatar = params.avatar.trim() || 'fox';
@@ -129,9 +175,12 @@ export class LobbyDatabase {
     if (params.token) {
       const existing = this.getPlayerByToken(params.token);
       if (existing) {
-        this.db
-          .prepare(`UPDATE players SET nickname = ?, avatar = ?, updated_at = ? WHERE id = ?`)
-          .run(nickname, avatar, now, existing.id);
+        db.prepare(`UPDATE players SET nickname = ?, avatar = ?, updated_at = ? WHERE id = ?`).run(
+          nickname,
+          avatar,
+          now,
+          existing.id
+        );
         return {
           player: { ...existing, nickname, avatar },
           token: params.token,
@@ -143,9 +192,9 @@ export class LobbyDatabase {
     const token = crypto.randomBytes(24).toString('hex');
     const tokenHash = this.hashToken(token);
 
-    this.db
-      .prepare(`INSERT INTO players (id, token_hash, nickname, avatar, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(id, tokenHash, nickname, avatar, now, now);
+    db.prepare(
+      `INSERT INTO players (id, token_hash, nickname, avatar, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(id, tokenHash, nickname, avatar, now, now);
 
     return {
       player: { id, nickname, avatar, createdAt: now },
@@ -154,9 +203,10 @@ export class LobbyDatabase {
   }
 
   getPlayerByToken(token: string): PlayerProfile | null {
+    if (this.jsonFallback) return this.jsonFallback.getPlayerByToken(token);
     if (!token) return null;
     const tokenHash = this.hashToken(token);
-    const row = this.db
+    const row = this.db!
       .prepare(`SELECT id, nickname, avatar, created_at FROM players WHERE token_hash = ?`)
       .get(tokenHash) as { id: string; nickname: string; avatar: string; created_at: number } | undefined;
     if (!row) return null;
@@ -176,14 +226,27 @@ export class LobbyDatabase {
     meta?: Record<string, unknown>;
     createdAt?: number;
   }): SoloScoreEntry {
+    if (this.jsonFallback) return this.jsonFallback.submitSoloScore(params);
+    const db = this.db!;
     const createdAt = params.createdAt && Number.isFinite(params.createdAt) ? params.createdAt : Date.now();
     const recordId = params.clientRecordId?.trim() || null;
 
     if (recordId) {
-      const existing = this.db
-        .prepare(`SELECT id, game_id, player_id, nickname, avatar, score, meta_json, created_at FROM solo_scores WHERE client_record_id = ?`)
+      const existing = db
+        .prepare(
+          `SELECT id, game_id, player_id, nickname, avatar, score, meta_json, created_at FROM solo_scores WHERE client_record_id = ?`
+        )
         .get(recordId) as
-        | { id: number; game_id: string; player_id: string; nickname: string; avatar: string; score: number; meta_json: string | null; created_at: number }
+        | {
+            id: number;
+            game_id: string;
+            player_id: string;
+            nickname: string;
+            avatar: string;
+            score: number;
+            meta_json: string | null;
+            created_at: number;
+          }
         | undefined;
       if (existing) {
         return {
@@ -199,7 +262,7 @@ export class LobbyDatabase {
       }
     }
 
-    const res = this.db
+    const res = db
       .prepare(
         `INSERT INTO solo_scores (client_record_id, game_id, player_id, nickname, avatar, score, meta_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -233,16 +296,14 @@ export class LobbyDatabase {
     direction: 'higher' | 'lower';
     limit?: number;
   }): SoloScoreEntry[] {
+    if (this.jsonFallback) return this.jsonFallback.getSoloLeaderboard(params);
+    const db = this.db!;
     const limit = Math.min(50, Math.max(1, params.limit ?? 20));
     const order = params.direction === 'lower' ? 'ASC' : 'DESC';
-    const since =
-      params.scope === 'today'
-        ? new Date(new Date().setHours(0, 0, 0, 0)).getTime()
-        : 0;
+    const since = params.scope === 'today' ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : 0;
 
-    // Group by player best score in range
     const aggFn = params.direction === 'lower' ? 'MIN' : 'MAX';
-    const rows = this.db
+    const rows = db
       .prepare(
         `SELECT s.id, s.game_id, s.player_id, s.nickname, s.avatar, s.score, s.meta_json, s.created_at
          FROM solo_scores s
@@ -288,8 +349,9 @@ export class LobbyDatabase {
     summary: string;
     durationSec: number;
   }): MatchRecordEntry {
+    if (this.jsonFallback) return this.jsonFallback.recordMatch(params);
     const createdAt = Date.now();
-    const res = this.db
+    const res = this.db!
       .prepare(
         `INSERT INTO match_records (room_code, game_id, players_json, winner_ids_json, summary, duration_sec, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -317,13 +379,13 @@ export class LobbyDatabase {
   }
 
   getRecentMatches(limit = 30, gameId?: string): MatchRecordEntry[] {
+    if (this.jsonFallback) return this.jsonFallback.getRecentMatches(limit, gameId);
+    const db = this.db!;
     const safeLimit = Math.min(100, Math.max(1, limit));
     const rows = (
       gameId
-        ? this.db
-            .prepare(`SELECT * FROM match_records WHERE game_id = ? ORDER BY created_at DESC LIMIT ?`)
-            .all(gameId, safeLimit)
-        : this.db.prepare(`SELECT * FROM match_records ORDER BY created_at DESC LIMIT ?`).all(safeLimit)
+        ? db.prepare(`SELECT * FROM match_records WHERE game_id = ? ORDER BY created_at DESC LIMIT ?`).all(gameId, safeLimit)
+        : db.prepare(`SELECT * FROM match_records ORDER BY created_at DESC LIMIT ?`).all(safeLimit)
     ) as Array<{
       id: number;
       room_code: string;
@@ -348,7 +410,8 @@ export class LobbyDatabase {
   }
 
   listWords(bankType: 'draw' | 'undercover'): WordBankItem[] {
-    const rows = this.db
+    if (this.jsonFallback) return this.jsonFallback.listWords(bankType);
+    const rows = this.db!
       .prepare(`SELECT id, bank_type, category, primary_text, secondary_text, created_at FROM word_banks WHERE bank_type = ? ORDER BY id DESC`)
       .all(bankType) as Array<{
       id: number;
@@ -374,8 +437,9 @@ export class LobbyDatabase {
     primaryText: string;
     secondaryText?: string;
   }): WordBankItem {
+    if (this.jsonFallback) return this.jsonFallback.addWord(params);
     const now = Date.now();
-    const res = this.db
+    const res = this.db!
       .prepare(`INSERT INTO word_banks (bank_type, category, primary_text, secondary_text, created_at) VALUES (?, ?, ?, ?, ?)`)
       .run(
         params.bankType,
@@ -395,12 +459,14 @@ export class LobbyDatabase {
   }
 
   deleteWord(id: number): boolean {
-    const res = this.db.prepare(`DELETE FROM word_banks WHERE id = ?`).run(id);
+    if (this.jsonFallback) return this.jsonFallback.deleteWord(id);
+    const res = this.db!.prepare(`DELETE FROM word_banks WHERE id = ?`).run(id);
     return Number(res.changes) > 0;
   }
 
   listQuizQuestions(): QuizQuestionItem[] {
-    const rows = this.db
+    if (this.jsonFallback) return this.jsonFallback.listQuizQuestions();
+    const rows = this.db!
       .prepare(`SELECT id, category, question, options_json, answer_index, created_at FROM quiz_questions ORDER BY id DESC`)
       .all() as Array<{
       id: number;
@@ -426,8 +492,9 @@ export class LobbyDatabase {
     options: [string, string, string, string];
     answerIndex: number;
   }): QuizQuestionItem {
+    if (this.jsonFallback) return this.jsonFallback.addQuizQuestion(params);
     const now = Date.now();
-    const res = this.db
+    const res = this.db!
       .prepare(`INSERT INTO quiz_questions (category, question, options_json, answer_index, created_at) VALUES (?, ?, ?, ?, ?)`)
       .run(
         params.category.trim() || '自定义',
@@ -447,11 +514,13 @@ export class LobbyDatabase {
   }
 
   deleteQuizQuestion(id: number): boolean {
-    const res = this.db.prepare(`DELETE FROM quiz_questions WHERE id = ?`).run(id);
+    if (this.jsonFallback) return this.jsonFallback.deleteQuizQuestion(id);
+    const res = this.db!.prepare(`DELETE FROM quiz_questions WHERE id = ?`).run(id);
     return Number(res.changes) > 0;
   }
 
   close(): void {
-    this.db.close();
+    if (this.jsonFallback) this.jsonFallback.close();
+    else this.db?.close();
   }
 }

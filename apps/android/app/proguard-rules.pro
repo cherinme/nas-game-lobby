@@ -1,0 +1,2 @@
+-keep class com.nasgamelobby.app.NodeBridge { *; }
+-dontwarn com.google.zxing.**

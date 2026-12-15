@@ -67,6 +67,16 @@ docker compose pull && docker compose up -d
 
 ---
 
+## 📱 配套 Android APK（脱离 NAS 独立服务端 + 客户端与网页 100% 互通）
+
+除了通过 NAS Docker + 手机浏览器 PWA 游玩，本仓库还提供 **配套 Android APK**（自动由 GitHub Actions 构建并发布在 [Releases 页面](https://github.com/cherinme/nas-game-lobby/releases/tag/android-latest)）：
+
+- **🌐 客户端模式（连接 NAS 或好友手机）**：输入你的 NAS 域名（`https://...`）或直接扫码，与 iPhone Safari、安卓浏览器、电脑网页端 **100% 互通同房对战**，记住历史服务器一键切换。
+- **📡 手机独立做服务端（脱离 NAS 随时开局）**：APK 内嵌完整游戏服务端（Node.js + 全部 18 款小游戏引擎 + 前台保活服务）。在露营、聚会、无 NAS 环境下，只需打开手机热点或连同一 Wi-Fi，点一下 **启动手机独立游戏服务端**，屏幕自动生成局域网地址与二维码——周围朋友无论用 **iPhone 浏览器、安卓浏览器还是本 APK**，扫码即进房开战！
+- **✈️ 纯离线单机 + AI 人机模式**：无任何网络时，一键启动本机回环引擎，不仅能离线玩 2048 / 俄罗斯方块 / 扫雷，还能与内置 AI 离线对弈五子棋、象棋、翻翻棋、飞行棋、UNO、斗地主、贪吃蛇、桌面冰球、坦克大战！
+
+---
+
 ## 📱 手机端 PWA 安装与离线缓存
 
 1. 用手机浏览器访问你的 `https://<NAS域名>`。

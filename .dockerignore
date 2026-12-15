@@ -1,10 +1,13 @@
 node_modules
 **/node_modules
 **/dist
+**/dist-mobile
+apps/android
 data
 .git
 .github
 *.log
+*.apk
 .env
 .env.local
 .DS_Store

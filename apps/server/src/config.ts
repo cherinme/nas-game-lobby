@@ -4,8 +4,10 @@ import path from 'node:path';
 
 export interface AppConfig {
   port: number;
+  host: string;
   dataDir: string;
   customGamesDir: string;
+  webDistDir?: string;
   dbPath: string;
   accessPasscode: string;
   adminPasscode: string;
@@ -13,6 +15,7 @@ export interface AppConfig {
   roomIdleTimeoutMs: number;
   reconnectGraceMs: number;
   appVersion: string;
+  runtimeMode: 'docker' | 'android';
 }
 
 function loadOrCreateSecret(dataDir: string, envSecret?: string): string {
@@ -52,8 +55,10 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 
   return {
     port: Number.isFinite(port) && port > 0 ? port : 3000,
+    host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
     dataDir,
     customGamesDir,
+    webDistDir: overrides.webDistDir ?? (process.env.WEB_DIST_DIR ? path.resolve(process.env.WEB_DIST_DIR) : undefined),
     dbPath: overrides.dbPath ?? path.join(dataDir, 'lobby.db'),
     accessPasscode,
     adminPasscode,
@@ -61,5 +66,6 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     roomIdleTimeoutMs: overrides.roomIdleTimeoutMs ?? Math.max(5, idleMinutes) * 60_000,
     reconnectGraceMs: overrides.reconnectGraceMs ?? 90_000,
     appVersion: '1.0.0',
+    runtimeMode: overrides.runtimeMode ?? (process.env.RUNTIME_MODE === 'android' ? 'android' : 'docker'),
   };
 }

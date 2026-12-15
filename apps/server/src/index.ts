@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -14,8 +15,23 @@ import { ensureCustomGamesReadme, resolveCustomGameFile, scanCustomGames } from 
 import { RoomManager } from './roomManager.js';
 import { registerAllBuiltinGames } from './games/registerAll.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const CURRENT_FILE =
+  typeof import.meta !== 'undefined' && import.meta.url ? fileURLToPath(import.meta.url) : '';
+const CURRENT_DIR = CURRENT_FILE ? path.dirname(CURRENT_FILE) : process.cwd();
+
+function getLanIpv4Addresses(): string[] {
+  const out: string[] = [];
+  const nets = os.networkInterfaces();
+  for (const entries of Object.values(nets)) {
+    if (!entries) continue;
+    for (const info of entries) {
+      if (info.family === 'IPv4' && !info.internal) {
+        out.push(info.address);
+      }
+    }
+  }
+  return out;
+}
 
 const MIME_MAP: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -86,9 +102,22 @@ export async function createLobbyServer(overrides: Partial<AppConfig> = {}): Pro
   app.get('/api/health', async () => ({
     ok: true,
     version: config.appVersion,
+    mode: config.runtimeMode,
+    storageDriver: db.driver,
     onlineCount: rooms.getOnlineCount(),
     activeRoomCount: rooms.getActiveRoomCount(),
     uptimeSec: Math.round(process.uptime()),
+  }));
+
+  app.get('/api/server/info', async () => ({
+    ok: true,
+    mode: config.runtimeMode,
+    port: config.port,
+    version: config.appVersion,
+    passcodeRequired: auth.isPasscodeRequired(),
+    lanAddresses: getLanIpv4Addresses(),
+    onlineCount: rooms.getOnlineCount(),
+    activeRoomCount: rooms.getActiveRoomCount(),
   }));
 
   app.get('/api/auth/status', async (req): Promise<AuthStatus> => ({
@@ -468,7 +497,7 @@ export async function createLobbyServer(overrides: Partial<AppConfig> = {}): Pro
   });
 
   // ================= Static PWA Web Assets =================
-  const webDistDir = path.resolve(__dirname, '../../web/dist');
+  const webDistDir = config.webDistDir ?? path.resolve(CURRENT_DIR, '../../web/dist');
   if (fs.existsSync(webDistDir)) {
     await app.register(fastifyStatic, {
       root: webDistDir,
@@ -516,12 +545,15 @@ export async function createLobbyServer(overrides: Partial<AppConfig> = {}): Pro
 }
 
 // Start server when executed directly
-const isDirectMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+const isDirectMain = Boolean(
+  CURRENT_FILE && process.argv[1] && path.resolve(process.argv[1]) === CURRENT_FILE
+);
 if (isDirectMain) {
   createLobbyServer()
     .then(async (handle) => {
-      await handle.app.listen({ port: handle.config.port, host: '0.0.0.0' });
-      console.log(`[NAS Game Lobby] listening on http://0.0.0.0:${handle.config.port}`);
+      await handle.app.listen({ port: handle.config.port, host: handle.config.host });
+      console.log(`[NAS Game Lobby] listening on http://${handle.config.host}:${handle.config.port}`);
+      console.log(`[NAS Game Lobby] storage driver: ${handle.db.driver}`);
       console.log(`[NAS Game Lobby] passcode protection: ${handle.config.accessPasscode ? 'ENABLED' : 'OPEN'}`);
       console.log(`[NAS Game Lobby] data dir: ${handle.config.dataDir}`);
 
