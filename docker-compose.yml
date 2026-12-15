@@ -1,0 +1,26 @@
+services:
+  nas-game-lobby:
+    image: ghcr.io/cherinme/nas-game-lobby:latest
+    container_name: nas-game-lobby
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - DATA_DIR=/data
+      # 建议设置大厅暗号，防止公网域名暴露后陌生人乱进房或刷榜；留空则免密开放
+      - ACCESS_PASSCODE=play2026
+      # 管理后台口令（用于编辑你画我猜/谁是卧底词库、抢答题库及清理异常房间）
+      - ADMIN_PASSCODE=admin2026
+      # 空房自动清理时间（分钟）
+      - ROOM_IDLE_TIMEOUT_MINUTES=30
+      - TZ=Asia/Shanghai
+    volumes:
+      # 持久化 SQLite 数据库、自动生成的签名密钥、自定义词库及 /data/custom-games 外置 H5 游戏
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
