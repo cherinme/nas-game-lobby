@@ -17,7 +17,7 @@
     "build:web": "npm run build --workspace=@nas-lobby/web",
     "build:server": "npm run build --workspace=@nas-lobby/server",
     "build": "npm run build:shared && npm run build:web && npm run build:server",
-    "typecheck": "npm run typecheck --workspace=@nas-lobby/shared && npm run typecheck --workspace=@nas-lobby/server && npm run typecheck --workspace=@nas-lobby/web",
+    "typecheck": "npm run build:shared && npm run typecheck --workspace=@nas-lobby/shared && npm run typecheck --workspace=@nas-lobby/server && npm run typecheck --workspace=@nas-lobby/web",
     "test": "npm run test --workspace=@nas-lobby/server",
     "start": "npm run start --workspace=@nas-lobby/server"
   }
